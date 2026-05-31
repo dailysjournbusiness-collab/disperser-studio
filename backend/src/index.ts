@@ -65,6 +65,41 @@ const ytConfig = {
   executable: os.platform() === 'win32' ? 'yt-dlp' : (process.env.YT_DLP_PATH || 'yt-dlp')
 };
 
+// Robust transcoding helper that converts audio to OGG format.
+// It tries 'libvorbis' first, and falls back to the native 'vorbis' encoder with '-strict -2' if 'libvorbis' is unavailable.
+const transcodeToOgg = async (inputPath: string, outputPath: string, ffmpegLocation: string): Promise<void> => {
+  return new Promise<void>((resolve, reject) => {
+    console.log(`🎵 Transcoding to OGG: ${inputPath} -> ${outputPath}`);
+    execFile(
+      ffmpegLocation,
+      ['-i', inputPath, '-vn', '-codec:a', 'libvorbis', '-qscale:a', '5', '-y', outputPath],
+      { timeout: 60000 },
+      (err) => {
+        if (!err) {
+          console.log(`✅ Transcoded successfully using libvorbis`);
+          return resolve();
+        }
+        
+        console.warn(`⚠️ libvorbis encoder failed or not found. Trying native vorbis encoder...`);
+        execFile(
+          ffmpegLocation,
+          ['-i', inputPath, '-vn', '-codec:a', 'vorbis', '-strict', '-2', '-y', outputPath],
+          { timeout: 60000 },
+          (err2) => {
+            if (err2) {
+              console.error(`❌ Transcoding failed with both encoders.`);
+              reject(err2);
+            } else {
+              console.log(`✅ Transcoded successfully using native vorbis encoder`);
+              resolve();
+            }
+          }
+        );
+      }
+    );
+  });
+};
+
 // --- Persistent cookie file (written ONCE at startup, not per-request) ---
 let persistentCookiePath: string | null = null;
 
@@ -215,10 +250,7 @@ const downloadViaInvidious = async (videoId: string, tmpDir: string, ffmpegLocat
 
       // Convert to OGG with ffmpeg
       const outputFile = path.join(tmpDir, 'audio.ogg');
-      await new Promise<void>((resolve, reject) => {
-        execFile(ffmpegLocation, ['-i', rawFile, '-vn', '-codec:a', 'libvorbis', '-qscale:a', '5', '-y', outputFile],
-          { timeout: 60000 }, (err) => err ? reject(err) : resolve());
-      });
+      await transcodeToOgg(rawFile, outputFile, ffmpegLocation);
 
       if (fs.existsSync(outputFile)) {
         console.log(`✅ Invidious fallback succeeded via ${instance}`);
@@ -260,10 +292,7 @@ const downloadViaPiped = async (videoId: string, tmpDir: string, ffmpegLocation:
       fs.writeFileSync(rawFile, buffer);
 
       const outputFile = path.join(tmpDir, 'audio.ogg');
-      await new Promise<void>((resolve, reject) => {
-        execFile(ffmpegLocation, ['-i', rawFile, '-vn', '-codec:a', 'libvorbis', '-qscale:a', '5', '-y', outputFile],
-          { timeout: 60000 }, (err) => err ? reject(err) : resolve());
-      });
+      await transcodeToOgg(rawFile, outputFile, ffmpegLocation);
 
       if (fs.existsSync(outputFile)) {
         console.log(`✅ Piped fallback succeeded via ${instance}`);
@@ -464,10 +493,7 @@ app.post('/api/roblox/upload', upload.single('file'), async (req, res) => {
     fs.writeFileSync(inputPath, file.buffer);
 
     // Convert using ffmpeg to ogg
-    await new Promise<void>((resolve, reject) => {
-      execFile(ffmpegLocation, ['-i', inputPath, '-vn', '-codec:a', 'libvorbis', '-qscale:a', '5', '-y', outputPath],
-        { timeout: 60000 }, (err) => err ? reject(err) : resolve());
-    });
+    await transcodeToOgg(inputPath, outputPath, ffmpegLocation);
 
     const oggBuffer = fs.readFileSync(outputPath);
     const fileBlob = new Blob([new Uint8Array(oggBuffer)], { type: 'audio/ogg' });
@@ -579,10 +605,7 @@ app.post('/api/roblox/upload-from-url', async (req, res) => {
     fs.writeFileSync(inputPath, buffer);
 
     // Convert using ffmpeg to ogg
-    await new Promise<void>((resolve, reject) => {
-      execFile(ffmpegLocation, ['-i', inputPath, '-vn', '-codec:a', 'libvorbis', '-qscale:a', '5', '-y', outputPath],
-        { timeout: 60000 }, (err) => err ? reject(err) : resolve());
-    });
+    await transcodeToOgg(inputPath, outputPath, ffmpegLocation);
 
     const oggBuffer = fs.readFileSync(outputPath);
     const fileBlob = new Blob([new Uint8Array(oggBuffer)], { type: 'audio/ogg' });
@@ -769,15 +792,12 @@ app.post('/api/youtube/download', async (req, res) => {
 
       console.log(`🔄 Trying strategy: "${strategy.name}" for ${url}`);
 
+      const rawAudioPath = path.join(tmpDir, 'downloaded_raw');
       const downloadArgs = [
         ...strategy.args,
         '--rm-cache-dir',
         '--format', 'bestaudio/best/ba/b',
-        '--ffmpeg-location', ffmpegLocation,
-        '-x',
-        '--audio-format', 'ogg',
-        '--audio-quality', '5',
-        '-o', outputFile,
+        '-o', rawAudioPath,
         '--no-playlist',
         url
       ];
@@ -795,19 +815,22 @@ app.post('/api/youtube/download', async (req, res) => {
       });
 
       if (result.success) {
-        // Download succeeded — find the output file
-        let actualFile = outputFile;
-        if (!fs.existsSync(actualFile)) {
+        // Find downloaded raw file
+        let downloadedFile = rawAudioPath;
+        if (!fs.existsSync(downloadedFile)) {
           const files = fs.readdirSync(tmpDir);
-          const oggFile = files.find(f => f.endsWith('.ogg'));
-          if (oggFile) {
-            actualFile = path.join(tmpDir, oggFile);
+          const matched = files.find(f => f.startsWith('downloaded_raw'));
+          if (matched) {
+            downloadedFile = path.join(tmpDir, matched);
           } else {
-            const availableFiles = fs.readdirSync(tmpDir);
-            console.error('❌ OGG file not found. Available files in tmp:', availableFiles);
-            throw new Error(`OGG conversion failed - no output file found. Found: ${availableFiles.join(', ') || 'nothing'}`);
+            throw new Error('Downloaded raw file not found.');
           }
         }
+
+        // Transcode raw file to OGG format
+        await transcodeToOgg(downloadedFile, outputFile, ffmpegLocation);
+
+        let actualFile = outputFile;
 
         // If title is still a fallback, try fetching it with the SAME strategy that worked
         if (title.startsWith('YouTube Audio (')) {
