@@ -16,8 +16,29 @@ import ws from 'ws';
 global.WebSocket = ws;
 import { initBot, getBotClient } from './bot';
 
-dotenv.config({ path: path.resolve(__dirname, '../../.env') });
-console.log('📂 Checking for .env at:', path.resolve(__dirname, '../../.env'));
+// Try multiple prospective paths for the .env file to be robust against execution directory
+const envPaths = [
+  path.resolve(__dirname, '../../.env'),
+  path.resolve(process.cwd(), '.env'),
+  path.resolve(process.cwd(), '../.env'),
+  path.resolve(__dirname, '../.env'),
+];
+
+let envLoaded = false;
+for (const p of envPaths) {
+  if (fs.existsSync(p)) {
+    dotenv.config({ path: p });
+    console.log(`📂 Loaded .env from: ${p}`);
+    envLoaded = true;
+    break;
+  }
+}
+
+if (!envLoaded) {
+  dotenv.config();
+  console.log('⚠️ Fallback to default dotenv.config()');
+}
+
 if (process.env.YT_COOKIES) {
   console.log('✅ YT_COOKIES variable is detected (Length:', process.env.YT_COOKIES.length, ')');
 } else {
