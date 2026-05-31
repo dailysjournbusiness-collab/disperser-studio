@@ -1110,5 +1110,5 @@ app.post('/api/subscription/extend', async (req, res) => {
 // --- Start Server using http.createServer (Express v5 compatible) ---
 const server = http.createServer(app);
 server.listen(port, () => {
-  console.log(`✅ Disperser Backend running on http://localhost:${port}`);
+  console.log(`✅ Disperser Backend runng on http://localhost:${port}`);
 });
