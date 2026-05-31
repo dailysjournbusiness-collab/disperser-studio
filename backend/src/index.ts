@@ -79,7 +79,7 @@ const transcodeToOgg = async (inputPath: string, outputPath: string, ffmpegLocat
           console.log(`✅ Transcoded successfully using libvorbis`);
           return resolve();
         }
-        
+
         console.warn(`⚠️ libvorbis encoder failed or not found. Trying native vorbis encoder...`);
         execFile(
           ffmpegLocation,
@@ -1154,5 +1154,5 @@ app.post('/api/subscription/extend', async (req, res) => {
 // --- Start Server using http.createServer (Express v5 compatible) ---
 const server = http.createServer(app);
 server.listen(port, () => {
-  console.log(`✅ Disperser Backend running on http://localhost:${port}`);
+  console.log(`✅ Disperser Backend runningss on http://localhost:${port}`);
 });
